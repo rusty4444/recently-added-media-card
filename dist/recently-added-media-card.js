@@ -208,18 +208,23 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
             <input type="number" id="shows_count" min="1" max="20" value="${escapeAttr(cfg.shows_count !== undefined ? cfg.shows_count : 5)}">
           </div>
         </div>
+        <div class="field-row" id="music-count-row" style="display:${serverType === 'jellyfin' ? 'block' : 'none'}">
+          <label>Music Albums Count</label>
+          <input type="number" id="music_count" min="1" max="20" value="${escapeAttr(cfg.music_count !== undefined ? cfg.music_count : 5)}">
+          <span class="helper">Newly added albums (Jellyfin only). Individual tracks aren't shown.</span>
+        </div>
         <div class="field-row">
           <label>Item Order</label>
           <select id="sort_order">
-            <option value="interleaved" ${sortOrder === 'interleaved' ? 'selected' : ''}>Alternate movies and TV shows</option>
+            <option value="interleaved" ${sortOrder === 'interleaved' ? 'selected' : ''}>Alternate media types</option>
             <option value="recent" ${sortOrder === 'recent' ? 'selected' : ''}>Newest added first</option>
           </select>
-          <span class="helper">Newest first sorts movies and TV shows together by their added date.</span>
+          <span class="helper">Newest first sorts all items together by their added date.</span>
         </div>
         <div class="field-row">
           <label>Max Age (limit by time)</label>
           <input type="text" id="max_age" placeholder="e.g. 5d, 12h (optional)" value="${escapeAttr(cfg.max_age)}">
-          <span class="helper">Only show items added within this window. Leave blank to disable — Movies/TV Shows Count still applies as a cap.</span>
+          <span class="helper">Only show items added within this window. Leave blank to disable — Movies/TV Shows/Music Count still applies as a cap.</span>
         </div>
         <div class="toggle-row">
           <span>Hide Card When Empty</span>
@@ -307,6 +312,8 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
           const el = root.getElementById(t + '-fields');
           if (el) el.style.display = (t === val) ? 'contents' : 'none';
         });
+        const musicRow = root.getElementById('music-count-row');
+        if (musicRow) musicRow.style.display = (val === 'jellyfin') ? 'block' : 'none';
         this._fireChange('server_type', val);
       });
     }
@@ -317,7 +324,7 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
       'kodi_url', 'kodi_username', 'kodi_password',
       'jellyfin_url', 'jellyfin_api_key', 'jellyfin_user_id',
       'emby_url', 'emby_api_key', 'emby_user_id',
-      'movies_count', 'shows_count', 'sort_order', 'max_age', 'cycle_interval', 'title',
+      'movies_count', 'shows_count', 'music_count', 'sort_order', 'max_age', 'cycle_interval', 'title',
       'theme', 'card_height', 'tmdb_api_key', 'trailer_mode',
     ];
 
@@ -410,6 +417,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
       movies_count: config.movies_count || 5,
       shows_count: config.shows_count || 5,
       sort_order: config.sort_order || 'interleaved',
+      music_count: config.music_count || 5,
       cycle_interval: config.cycle_interval !== undefined ? config.cycle_interval : 8,
       title: config.title !== undefined ? config.title : 'Recently Added',
       theme: config.theme || 'auto',
@@ -881,9 +889,11 @@ class RecentlyAddedMediaCard extends HTMLElement {
     const key = this._config.jellyfin_api_key;
     const moviesCount = this._config.movies_count;
     const showsCount = this._config.shows_count;
+    const musicCount = this._config.music_count;
     const cutoff = this._maxAgeCutoff();
     const moviesLimit = cutoff !== null ? Math.max(moviesCount * 2, 50) : moviesCount * 2;
     const showsLimit = cutoff !== null ? Math.max(showsCount * 6, 100) : showsCount * 6;
+    const musicLimit = cutoff !== null ? Math.max(musicCount * 2, 50) : musicCount * 2;
     const userId = await this._resolveJellyfinUserId();
 
     const headers = { Authorization: `MediaBrowser Token="${key}"`, Accept: 'application/json' };
@@ -927,6 +937,21 @@ class RecentlyAddedMediaCard extends HTMLElement {
       }
       if (uniqueShows.length >= showsCount) break;
     }
+
+    const musicResp = await fetch(
+      `${base}/Users/${userId}/Items/Latest` +
+        `?IncludeItemTypes=MusicAlbum` +
+        `&Limit=${musicLimit}` +
+        `&Fields=Overview,Genres,CommunityRating,DateCreated,ProductionYear,AlbumArtist` +
+        `&EnableImageTypes=Primary`,
+      { headers }
+    );
+    if (!musicResp.ok) throw new Error(`Music fetch failed: HTTP ${musicResp.status}`);
+    const musicRaw = await musicResp.json();
+    let musicArr = Array.isArray(musicRaw) ? musicRaw : [];
+    musicArr.sort((a, b) => (Date.parse(b.DateCreated) || 0) - (Date.parse(a.DateCreated) || 0));
+    if (cutoff !== null) musicArr = musicArr.filter(m => (Date.parse(m.DateCreated) || 0) / 1000 >= cutoff);
+    const music = musicArr.slice(0, musicCount);
 
     // Map movies
     const movieItems = movies.map(item => {
@@ -984,7 +1009,25 @@ class RecentlyAddedMediaCard extends HTMLElement {
       };
     });
 
-    return this._interleave(movieItems, tvDisplayItems);
+    // Map music albums
+    const musicItems = music.map(item => {
+      const subtitle = [item.AlbumArtist, item.ProductionYear].filter(Boolean).join(' · ');
+      const addedAt = item.DateCreated ? Date.parse(item.DateCreated) / 1000 : 0;
+      return {
+        title: item.Name,
+        subtitle,
+        type: 'music',
+        typeLabel: 'Music',
+        rating: item.CommunityRating ? Math.round(item.CommunityRating * 10) / 10 : null,
+        duration: null,
+        summary: item.Overview || '',
+        thumb: this._jellyfinPosterUrl(item.Id),
+        art: this._jellyfinPosterUrl(item.Id),
+        addedAt,
+      };
+    });
+
+    return this._interleave(movieItems, tvDisplayItems, musicItems);
   }
 
   // Emby data fetch
@@ -1118,18 +1161,19 @@ class RecentlyAddedMediaCard extends HTMLElement {
 
   // ── Interleave utility ────────────────────────────────────────────────────────
 
-  _interleave(movies, tvShows) {
+  _interleave(...groups) {
     if (this._config.sort_order === 'recent') {
-      return [...movies, ...tvShows].sort(
+      return groups.flat().sort(
         (a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0)
       );
     }
 
     const result = [];
-    const maxLen = Math.max(movies.length, tvShows.length);
+    const maxLen = Math.max(0, ...groups.map(g => g.length));
     for (let i = 0; i < maxLen; i++) {
-      if (i < movies.length) result.push(movies[i]);
-      if (i < tvShows.length) result.push(tvShows[i]);
+      for (const group of groups) {
+        if (i < group.length) result.push(group[i]);
+      }
     }
     return result;
   }
@@ -1221,6 +1265,8 @@ class RecentlyAddedMediaCard extends HTMLElement {
     // Poster — fade in on load
     const posterEl = root.querySelector('.poster');
     if (posterEl && item.thumb) {
+      // Album covers are square, movie and show posters are portrait
+      posterEl.parentElement.classList.toggle('square', item.type === 'music');
       posterEl.style.opacity = '0';
       const img = new Image();
       img.onload = () => { posterEl.src = img.src; posterEl.style.opacity = '1'; };
@@ -1258,7 +1304,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
     if (dotsEl) {
       dotsEl.innerHTML = this._items
         .map((it, i) => {
-          const colorClass = it.type === 'movie' ? 'movie' : 'tv';
+          const colorClass = it.type;
           const activeClass = i === this._currentIndex ? 'active' : '';
           return `<span class="dot ${colorClass} ${activeClass}"></span>`;
         })
@@ -2031,6 +2077,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
           gap: 20px;
           flex: 1;
           min-height: 0;
+          container-type: size;
         }
 
         /* Poster */
@@ -2051,6 +2098,13 @@ class RecentlyAddedMediaCard extends HTMLElement {
           height: 100%;
           object-fit: cover;
           transition: opacity 0.5s ease;
+        }
+
+        .poster-wrap.square {
+          aspect-ratio: 1;
+          height: auto;
+          width: min(66.67cqh, 40cqw);
+          align-self: center;
         }
 
         .poster-shimmer {
@@ -2096,6 +2150,11 @@ class RecentlyAddedMediaCard extends HTMLElement {
         .item-type.tv {
           background: rgba(var(--accent-secondary-rgb), 0.15);
           color: var(--accent-secondary);
+        }
+
+        .item-type.music {
+          background: rgba(224, 182, 79, 0.15);
+          color: #e0b64f;
         }
 
         .item-title {
@@ -2180,6 +2239,17 @@ class RecentlyAddedMediaCard extends HTMLElement {
         .dot.active.tv {
           background: var(--accent-secondary);
           box-shadow: 0 0 6px rgba(var(--accent-secondary-rgb), 0.4);
+          width: 18px;
+          border-radius: 3px;
+        }
+
+        .dot.music {
+          background: rgba(224, 182, 79, 0.25);
+        }
+
+        .dot.active.music {
+          background: #e0b64f;
+          box-shadow: 0 0 6px rgba(224, 182, 79, 0.4);
           width: 18px;
           border-radius: 3px;
         }

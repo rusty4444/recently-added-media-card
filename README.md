@@ -118,6 +118,7 @@ jellyfin_api_key: YOUR_JELLYFIN_API_KEY
 jellyfin_user_id: YOUR_JELLYFIN_USER_ID
 movies_count: 5
 shows_count: 5
+music_count: 5
 cycle_interval: 8
 title: Recently Added
 tmdb_api_key: YOUR_TMDB_READ_ACCESS_TOKEN
@@ -158,8 +159,9 @@ tmdb_api_key: YOUR_TMDB_READ_ACCESS_TOKEN
 | `emby_user_id` | string | — | Emby user ID |
 | `movies_count` | number | `5` | Number of recently added movies to display |
 | `shows_count` | number | `5` | Number of recently added TV shows to display |
-| `sort_order` | string | `interleaved` | `interleaved` alternates movies and TV shows; `recent` sorts all items together by newest added |
-| `max_age` | string | — | Only show items added within this window, e.g. `5d`, `12h`. Leave blank to disable — `movies_count`/`shows_count` still cap the result |
+| `sort_order` | string | `interleaved` | `interleaved` alternates movies, TV shows and music albums; `recent` sorts all items together by newest added |
+| `music_count` | number | `5` | Number of recently added music albums to display (Jellyfin only) |
+| `max_age` | string | — | Only show items added within this window, e.g. `5d`, `12h`. Leave blank to disable — `movies_count`/`shows_count`/`music_count` still cap the result |
 | `hide_when_empty` | boolean | `false` | Hide the card when no items match |
 || `cycle_interval` | number | `8` | Seconds between cycling to the next item |
 || `title` | string | `"Recently Added"` | Header text (set to empty string to hide) |
@@ -227,7 +229,7 @@ The card connects directly to your media server's API from the browser and fetch
 
 - **Plex**: Discovers library sections, then fetches recently added items from each movie and TV show library
 - **Kodi**: Uses JSON-RPC to call `VideoLibrary.GetRecentlyAddedMovies` and `VideoLibrary.GetRecentlyAddedEpisodes`
-- **Jellyfin**: Calls the `/Users/{userId}/Items/Latest` endpoint filtered by movie and series types
+- **Jellyfin**: Calls the `/Users/{userId}/Items/Latest` endpoint filtered by movie, series, and music album types (tracks aren't shown individually)
 - **Emby**: Same approach as Jellyfin with Emby's API endpoints
 
 Items are interleaved by default (movie, show, movie, show...). Set `sort_order: recent` to combine movies and TV shows into strict newest-added order. Items are displayed in a cycling carousel with smooth crossfade transitions.
