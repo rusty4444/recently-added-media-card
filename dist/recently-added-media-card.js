@@ -31,6 +31,12 @@ function getTheme(serverType, themeOverride) {
   return THEMES[key] || THEMES['plex'];
 }
 
+// Quote a URL for CSS url(). Unquoted, a ( ) ' " or space in the URL ends or
+// breaks the value, and Kodi art paths often contain "Movie (2020)".
+function cssUrl(value) {
+  return `url("${String(value ?? '').replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, '')}")`;
+}
+
 function escapeAttr(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
     '&': '&amp;',
@@ -1149,10 +1155,10 @@ class RecentlyAddedMediaCard extends HTMLElement {
     const bgNew = root.querySelector('.bg-art-next');
     if (bgNew) {
       const artSrc = item.art || item.thumb;
-      if (artSrc) bgNew.style.backgroundImage = `url(${artSrc})`;
+      if (artSrc) bgNew.style.backgroundImage = cssUrl(artSrc);
       bgNew.classList.add('active');
       setTimeout(() => {
-        if (bgEl && artSrc) bgEl.style.backgroundImage = `url(${artSrc})`;
+        if (bgEl && artSrc) bgEl.style.backgroundImage = cssUrl(artSrc);
         bgNew.classList.remove('active');
       }, 800);
     }
