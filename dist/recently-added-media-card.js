@@ -208,13 +208,27 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
             <input type="number" id="shows_count" min="1" max="20" value="${escapeAttr(cfg.shows_count !== undefined ? cfg.shows_count : 5)}">
           </div>
         </div>
+        <div class="field-row" id="music-count-row" style="display:${serverType === 'jellyfin' ? 'block' : 'none'}">
+          <label>Music Albums Count</label>
+          <input type="number" id="music_count" min="1" max="20" value="${escapeAttr(cfg.music_count !== undefined ? cfg.music_count : 5)}">
+          <span class="helper">Newly added albums (Jellyfin only). Individual tracks aren't shown.</span>
+        </div>
         <div class="field-row">
           <label>Item Order</label>
           <select id="sort_order">
-            <option value="interleaved" ${sortOrder === 'interleaved' ? 'selected' : ''}>Alternate movies and TV shows</option>
+            <option value="interleaved" ${sortOrder === 'interleaved' ? 'selected' : ''}>Alternate media types</option>
             <option value="recent" ${sortOrder === 'recent' ? 'selected' : ''}>Newest added first</option>
           </select>
-          <span class="helper">Newest first sorts movies and TV shows together by their added date.</span>
+          <span class="helper">Newest first sorts all items together by their added date.</span>
+        </div>
+        <div class="field-row">
+          <label>Max Age (limit by time)</label>
+          <input type="text" id="max_age" placeholder="e.g. 5d, 12h (optional)" value="${escapeAttr(cfg.max_age)}">
+          <span class="helper">Only show items added within this window. Leave blank to disable — Movies/TV Shows/Music Count still applies as a cap.</span>
+        </div>
+        <div class="toggle-row">
+          <span>Hide Card When Empty</span>
+          <input type="checkbox" id="hide_when_empty" ${cfg.hide_when_empty ? 'checked' : ''}>
         </div>
         <div class="grid-2">
           <div class="field-row">
@@ -241,6 +255,14 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
             <option value="midnight" ${theme === 'midnight' ? 'selected' : ''}>Midnight Blue</option>
             <option value="sunset"   ${theme === 'sunset'   ? 'selected' : ''}>Sunset Orange</option>
             <option value="forest"   ${theme === 'forest'   ? 'selected' : ''}>Forest Green</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label>Appearance</label>
+          <select id="appearance">
+            <option value="auto"  ${(cfg.appearance || 'auto') === 'auto' ? 'selected' : ''}>Auto (follow Home Assistant)</option>
+            <option value="light" ${cfg.appearance === 'light' ? 'selected' : ''}>Light</option>
+            <option value="dark"  ${cfg.appearance === 'dark' ? 'selected' : ''}>Dark</option>
           </select>
         </div>
         <div class="toggle-row">
@@ -298,6 +320,8 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
           const el = root.getElementById(t + '-fields');
           if (el) el.style.display = (t === val) ? 'contents' : 'none';
         });
+        const musicRow = root.getElementById('music-count-row');
+        if (musicRow) musicRow.style.display = (val === 'jellyfin') ? 'block' : 'none';
         this._fireChange('server_type', val);
       });
     }
@@ -308,8 +332,8 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
       'kodi_url', 'kodi_username', 'kodi_password',
       'jellyfin_url', 'jellyfin_api_key', 'jellyfin_user_id',
       'emby_url', 'emby_api_key', 'emby_user_id',
-      'movies_count', 'shows_count', 'sort_order', 'cycle_interval', 'title',
-      'theme', 'card_height', 'tmdb_api_key', 'trailer_mode',
+      'movies_count', 'shows_count', 'music_count', 'sort_order', 'max_age', 'cycle_interval', 'title',
+      'theme', 'appearance', 'card_height', 'tmdb_api_key', 'trailer_mode',
     ];
 
     fields.forEach(id => {
@@ -332,7 +356,7 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
     // Checkbox toggles must send their checked state, not el.value (which
     // is always "on" for a checkbox). The generic handler above can't be
     // used for these, or saving silently breaks.
-    ['mobile_mode', 'show_shimmer'].forEach(id => {
+    ['mobile_mode', 'show_shimmer', 'hide_when_empty'].forEach(id => {
       const el = root.getElementById(id);
       if (el) {
         el.addEventListener('change', () => {
@@ -401,9 +425,11 @@ class RecentlyAddedMediaCard extends HTMLElement {
       movies_count: config.movies_count || 5,
       shows_count: config.shows_count || 5,
       sort_order: config.sort_order || 'interleaved',
+      music_count: config.music_count || 5,
       cycle_interval: config.cycle_interval !== undefined ? config.cycle_interval : 8,
       title: config.title !== undefined ? config.title : 'Recently Added',
       theme: config.theme || 'auto',
+      appearance: config.appearance || 'auto',
       show_shimmer: config.show_shimmer || false,
       ...config,
     };
@@ -432,12 +458,20 @@ class RecentlyAddedMediaCard extends HTMLElement {
       this.classList.remove('mobile-scaling');
     }
 
+    this._applyAppearance();
     this._render();
     this._fetchData();
   }
 
   set hass(hass) {
     this._hass = hass;
+    this._applyAppearance();
+  }
+
+  _applyAppearance() {
+    const appearance = this._config?.appearance;
+    const light = appearance === 'light' || (appearance === 'auto' && this._hass?.themes?.darkMode === false);
+    this.classList.toggle('light', light);
   }
 
   static getConfigElement() {
@@ -675,6 +709,9 @@ class RecentlyAddedMediaCard extends HTMLElement {
     const token = this._config.plex_token;
     const moviesCount = this._config.movies_count;
     const showsCount = this._config.shows_count;
+    const cutoff = this._maxAgeCutoff();
+    const moviesLimit = cutoff !== null ? Math.max(moviesCount * 2, 50) : moviesCount * 2;
+    const showsLimit = cutoff !== null ? Math.max(showsCount * 4, 100) : showsCount * 4;
 
     const sectionsResp = await fetch(`${base}/library/sections?X-Plex-Token=${token}`, { headers: { Accept: 'application/json' } });
     if (!sectionsResp.ok) throw new Error(`HTTP ${sectionsResp.status}`);
@@ -688,7 +725,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
     let movies = [];
     for (const section of movieSections) {
       const resp = await fetch(
-        `${base}/library/sections/${section.key}/recentlyAdded?X-Plex-Token=${token}&limit=${moviesCount * 2}`,
+        `${base}/library/sections/${section.key}/recentlyAdded?X-Plex-Token=${token}&limit=${moviesLimit}`,
         { headers: { Accept: 'application/json' } }
       );
       if (resp.ok) {
@@ -697,13 +734,14 @@ class RecentlyAddedMediaCard extends HTMLElement {
       }
     }
     movies.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    if (cutoff !== null) movies = movies.filter(m => (m.addedAt || 0) >= cutoff);
     movies = movies.slice(0, moviesCount);
 
     // Fetch TV
     let tvItems = [];
     for (const section of tvSections) {
       const resp = await fetch(
-        `${base}/library/sections/${section.key}/recentlyAdded?X-Plex-Token=${token}&limit=${showsCount * 4}`,
+        `${base}/library/sections/${section.key}/recentlyAdded?X-Plex-Token=${token}&limit=${showsLimit}`,
         { headers: { Accept: 'application/json' } }
       );
       if (resp.ok) {
@@ -712,6 +750,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
       }
     }
     tvItems.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    if (cutoff !== null) tvItems = tvItems.filter(i => (i.addedAt || 0) >= cutoff);
 
     // Deduplicate TV shows
     const seenShows = new Set();
@@ -774,15 +813,18 @@ class RecentlyAddedMediaCard extends HTMLElement {
   async _fetchKodiData() {
     const moviesCount = this._config.movies_count;
     const showsCount = this._config.shows_count;
+    const cutoff = this._maxAgeCutoff();
+    const moviesLimit = cutoff !== null ? Math.max(moviesCount, 50) : moviesCount;
+    const showsLimit = cutoff !== null ? Math.max(showsCount * 4, 100) : showsCount * 4;
 
     const moviesResult = await this._kodiRPC('VideoLibrary.GetRecentlyAddedMovies', {
       properties: ['title', 'year', 'rating', 'runtime', 'genre', 'plot', 'art', 'dateadded', 'mpaa', 'imdbnumber'],
-      limits: { start: 0, end: moviesCount },
+      limits: { start: 0, end: moviesLimit },
     });
 
     const episodesResult = await this._kodiRPC('VideoLibrary.GetRecentlyAddedEpisodes', {
       properties: ['title', 'showtitle', 'season', 'episode', 'rating', 'runtime', 'plot', 'art', 'dateadded', 'tvshowid'],
-      limits: { start: 0, end: showsCount * 4 },
+      limits: { start: 0, end: showsLimit },
     });
 
     const rawMovies = moviesResult.movies || [];
@@ -818,10 +860,12 @@ class RecentlyAddedMediaCard extends HTMLElement {
     });
 
     movieItems.sort((a, b) => b.addedAt - a.addedAt);
-    const finalMovies = movieItems.slice(0, moviesCount);
+    const filteredMovies = cutoff !== null ? movieItems.filter(m => m.addedAt >= cutoff) : movieItems;
+    const finalMovies = filteredMovies.slice(0, moviesCount);
 
     // Sort and deduplicate episodes
-    const sortedEpisodes = rawEpisodes.slice().sort((a, b) => parseDate(b.dateadded) - parseDate(a.dateadded));
+    let sortedEpisodes = rawEpisodes.slice().sort((a, b) => parseDate(b.dateadded) - parseDate(a.dateadded));
+    if (cutoff !== null) sortedEpisodes = sortedEpisodes.filter(ep => parseDate(ep.dateadded) >= cutoff);
     const seenShows = new Set();
     const uniqueEpisodes = [];
     for (const ep of sortedEpisodes) {
@@ -862,6 +906,11 @@ class RecentlyAddedMediaCard extends HTMLElement {
     const key = this._config.jellyfin_api_key;
     const moviesCount = this._config.movies_count;
     const showsCount = this._config.shows_count;
+    const musicCount = this._config.music_count;
+    const cutoff = this._maxAgeCutoff();
+    const moviesLimit = cutoff !== null ? Math.max(moviesCount * 2, 50) : moviesCount * 2;
+    const showsLimit = cutoff !== null ? Math.max(showsCount * 6, 100) : showsCount * 6;
+    const musicLimit = cutoff !== null ? Math.max(musicCount * 2, 50) : musicCount * 2;
     const userId = await this._resolveJellyfinUserId();
 
     const headers = { Authorization: `MediaBrowser Token="${key}"`, Accept: 'application/json' };
@@ -869,29 +918,31 @@ class RecentlyAddedMediaCard extends HTMLElement {
     const moviesResp = await fetch(
       `${base}/Users/${userId}/Items/Latest` +
         `?IncludeItemTypes=Movie` +
-        `&Limit=${moviesCount * 2}` +
+        `&Limit=${moviesLimit}` +
         `&Fields=Overview,Genres,OfficialRating,CommunityRating,RunTimeTicks,DateCreated,ProviderIds` +
         `&EnableImageTypes=Primary,Backdrop`,
       { headers }
     );
     if (!moviesResp.ok) throw new Error(`Movies fetch failed: HTTP ${moviesResp.status}`);
     const moviesRaw = await moviesResp.json();
-    const moviesArr = Array.isArray(moviesRaw) ? moviesRaw : [];
+    let moviesArr = Array.isArray(moviesRaw) ? moviesRaw : [];
     moviesArr.sort((a, b) => (Date.parse(b.DateCreated) || 0) - (Date.parse(a.DateCreated) || 0));
+    if (cutoff !== null) moviesArr = moviesArr.filter(m => (Date.parse(m.DateCreated) || 0) / 1000 >= cutoff);
     const movies = moviesArr.slice(0, moviesCount);
 
     const showsResp = await fetch(
       `${base}/Users/${userId}/Items/Latest` +
         `?IncludeItemTypes=Episode` +
-        `&Limit=${showsCount * 6}` +
+        `&Limit=${showsLimit}` +
         `&Fields=Overview,Genres,OfficialRating,CommunityRating,RunTimeTicks,DateCreated,SeriesName,SeasonName,IndexNumber,ParentIndexNumber,SeriesId` +
         `&EnableImageTypes=Primary,Backdrop`,
       { headers }
     );
     if (!showsResp.ok) throw new Error(`Shows fetch failed: HTTP ${showsResp.status}`);
     const showsRaw = await showsResp.json();
-    const showsArr = Array.isArray(showsRaw) ? showsRaw : [];
+    let showsArr = Array.isArray(showsRaw) ? showsRaw : [];
     showsArr.sort((a, b) => (Date.parse(b.DateCreated) || 0) - (Date.parse(a.DateCreated) || 0));
+    if (cutoff !== null) showsArr = showsArr.filter(i => (Date.parse(i.DateCreated) || 0) / 1000 >= cutoff);
 
     const seenShows = new Set();
     const uniqueShows = [];
@@ -903,6 +954,21 @@ class RecentlyAddedMediaCard extends HTMLElement {
       }
       if (uniqueShows.length >= showsCount) break;
     }
+
+    const musicResp = await fetch(
+      `${base}/Users/${userId}/Items/Latest` +
+        `?IncludeItemTypes=MusicAlbum` +
+        `&Limit=${musicLimit}` +
+        `&Fields=Overview,Genres,CommunityRating,DateCreated,ProductionYear,AlbumArtist` +
+        `&EnableImageTypes=Primary`,
+      { headers }
+    );
+    if (!musicResp.ok) throw new Error(`Music fetch failed: HTTP ${musicResp.status}`);
+    const musicRaw = await musicResp.json();
+    let musicArr = Array.isArray(musicRaw) ? musicRaw : [];
+    musicArr.sort((a, b) => (Date.parse(b.DateCreated) || 0) - (Date.parse(a.DateCreated) || 0));
+    if (cutoff !== null) musicArr = musicArr.filter(m => (Date.parse(m.DateCreated) || 0) / 1000 >= cutoff);
+    const music = musicArr.slice(0, musicCount);
 
     // Map movies
     const movieItems = movies.map(item => {
@@ -960,7 +1026,25 @@ class RecentlyAddedMediaCard extends HTMLElement {
       };
     });
 
-    return this._interleave(movieItems, tvDisplayItems);
+    // Map music albums
+    const musicItems = music.map(item => {
+      const subtitle = [item.AlbumArtist, item.ProductionYear].filter(Boolean).join(' · ');
+      const addedAt = item.DateCreated ? Date.parse(item.DateCreated) / 1000 : 0;
+      return {
+        title: item.Name,
+        subtitle,
+        type: 'music',
+        typeLabel: 'Music',
+        rating: item.CommunityRating ? Math.round(item.CommunityRating * 10) / 10 : null,
+        duration: null,
+        summary: item.Overview || '',
+        thumb: this._jellyfinPosterUrl(item.Id),
+        art: this._jellyfinPosterUrl(item.Id),
+        addedAt,
+      };
+    });
+
+    return this._interleave(movieItems, tvDisplayItems, musicItems);
   }
 
   // Emby data fetch
@@ -969,12 +1053,15 @@ class RecentlyAddedMediaCard extends HTMLElement {
     const key = this._config.emby_api_key;
     const moviesCount = this._config.movies_count;
     const showsCount = this._config.shows_count;
+    const cutoff = this._maxAgeCutoff();
+    const moviesLimit = cutoff !== null ? Math.max(moviesCount * 2, 50) : moviesCount * 2;
+    const showsLimit = cutoff !== null ? Math.max(showsCount * 6, 100) : showsCount * 6;
     const userId = await this._resolveEmbyUserId();
 
     const moviesResp = await fetch(
       `${base}/Users/${userId}/Items/Latest` +
         `?IncludeItemTypes=Movie` +
-        `&Limit=${moviesCount * 2}` +
+        `&Limit=${moviesLimit}` +
         `&Fields=Overview,Genres,OfficialRating,CommunityRating,RunTimeTicks,DateCreated,ProviderIds` +
         `&EnableImageTypes=Primary,Backdrop` +
         `&api_key=${key}`,
@@ -982,14 +1069,15 @@ class RecentlyAddedMediaCard extends HTMLElement {
     );
     if (!moviesResp.ok) throw new Error(`Movies fetch failed: HTTP ${moviesResp.status}`);
     const moviesRaw = await moviesResp.json();
-    const moviesArr = Array.isArray(moviesRaw) ? moviesRaw : [];
+    let moviesArr = Array.isArray(moviesRaw) ? moviesRaw : [];
     moviesArr.sort((a, b) => (Date.parse(b.DateCreated) || 0) - (Date.parse(a.DateCreated) || 0));
+    if (cutoff !== null) moviesArr = moviesArr.filter(m => (Date.parse(m.DateCreated) || 0) / 1000 >= cutoff);
     const movies = moviesArr.slice(0, moviesCount);
 
     const showsResp = await fetch(
       `${base}/Users/${userId}/Items/Latest` +
         `?IncludeItemTypes=Episode` +
-        `&Limit=${showsCount * 6}` +
+        `&Limit=${showsLimit}` +
         `&Fields=Overview,Genres,OfficialRating,CommunityRating,RunTimeTicks,DateCreated,SeriesName,SeasonName,IndexNumber,ParentIndexNumber,ProviderIds,SeriesId` +
         `&EnableImageTypes=Primary,Backdrop` +
         `&api_key=${key}`,
@@ -997,8 +1085,9 @@ class RecentlyAddedMediaCard extends HTMLElement {
     );
     if (!showsResp.ok) throw new Error(`Shows fetch failed: HTTP ${showsResp.status}`);
     const showsRaw = await showsResp.json();
-    const showsArr = Array.isArray(showsRaw) ? showsRaw : [];
+    let showsArr = Array.isArray(showsRaw) ? showsRaw : [];
     showsArr.sort((a, b) => (Date.parse(b.DateCreated) || 0) - (Date.parse(a.DateCreated) || 0));
+    if (cutoff !== null) showsArr = showsArr.filter(i => (Date.parse(i.DateCreated) || 0) / 1000 >= cutoff);
 
     const seenShows = new Set();
     const uniqueShows = [];
@@ -1070,20 +1159,38 @@ class RecentlyAddedMediaCard extends HTMLElement {
     return this._interleave(movieItems, tvDisplayItems);
   }
 
+  // ── Time cutoff utility ───────────────────────────────────────────────────────
+
+  // Parses "5d" / "12h" into seconds, or null if unset/invalid.
+  _parseMaxAge(str) {
+    if (!str) return null;
+    const m = String(str).trim().match(/^(\d+)\s*(h|d)$/i);
+    if (!m) return null;
+    const num = parseInt(m[1], 10);
+    return m[2].toLowerCase() === 'h' ? num * 3600 : num * 86400;
+  }
+
+  // Returns the epoch-seconds cutoff (items older than this are excluded), or null if disabled.
+  _maxAgeCutoff() {
+    const seconds = this._parseMaxAge(this._config.max_age);
+    return seconds === null ? null : (Date.now() / 1000 - seconds);
+  }
+
   // ── Interleave utility ────────────────────────────────────────────────────────
 
-  _interleave(movies, tvShows) {
+  _interleave(...groups) {
     if (this._config.sort_order === 'recent') {
-      return [...movies, ...tvShows].sort(
+      return groups.flat().sort(
         (a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0)
       );
     }
 
     const result = [];
-    const maxLen = Math.max(movies.length, tvShows.length);
+    const maxLen = Math.max(0, ...groups.map(g => g.length));
     for (let i = 0; i < maxLen; i++) {
-      if (i < movies.length) result.push(movies[i]);
-      if (i < tvShows.length) result.push(tvShows[i]);
+      for (const group of groups) {
+        if (i < group.length) result.push(group[i]);
+      }
     }
     return result;
   }
@@ -1118,6 +1225,10 @@ class RecentlyAddedMediaCard extends HTMLElement {
   _updateDisplay() {
     if (!this._items.length) {
       const cfg = this._config || {};
+      if (cfg.hide_when_empty) {
+        this.style.display = 'none';
+        return;
+      }
       const theme = this._getTheme();
       const primaryRgb = this._hexToRgb(theme.primary);
       const root = this.shadowRoot;
@@ -1130,7 +1241,11 @@ class RecentlyAddedMediaCard extends HTMLElement {
       const titleEl = root.querySelector('.item-title');
       if (titleEl) titleEl.textContent = '';
       const subtitleEl = root.querySelector('.item-subtitle');
-      if (subtitleEl) subtitleEl.textContent = `No recently added items available from ${cfg.server_type || 'plex'}. Configure your server URL and token, or check the connection.`;
+      if (subtitleEl) {
+        subtitleEl.textContent = cfg.max_age
+          ? `No items added within the last ${cfg.max_age}. Widen "Max Age" to see more.`
+          : `No recently added items available from ${cfg.server_type || 'plex'}. Configure your server URL and token, or check the connection.`;
+      }
       const typeEl = root.querySelector('.item-type');
       if (typeEl) { typeEl.textContent = 'No items'; typeEl.className = 'item-type movie'; }
       const ratingEl = root.querySelector('.item-rating');
@@ -1147,6 +1262,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
       if (trailerBtn) { trailerBtn.classList.remove('visible'); trailerBtn.onclick = null; }
       return;
     }
+    this.style.display = '';
     const item = this._items[this._currentIndex];
     const root = this.shadowRoot;
 
@@ -1166,6 +1282,8 @@ class RecentlyAddedMediaCard extends HTMLElement {
     // Poster — fade in on load
     const posterEl = root.querySelector('.poster');
     if (posterEl && item.thumb) {
+      // Album covers are square, movie and show posters are portrait
+      posterEl.parentElement.classList.toggle('square', item.type === 'music');
       posterEl.style.opacity = '0';
       const img = new Image();
       img.onload = () => { posterEl.src = img.src; posterEl.style.opacity = '1'; };
@@ -1203,7 +1321,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
     if (dotsEl) {
       dotsEl.innerHTML = this._items
         .map((it, i) => {
-          const colorClass = it.type === 'movie' ? 'movie' : 'tv';
+          const colorClass = it.type;
           const activeClass = i === this._currentIndex ? 'active' : '';
           return `<span class="dot ${colorClass} ${activeClass}"></span>`;
         })
@@ -1225,6 +1343,8 @@ class RecentlyAddedMediaCard extends HTMLElement {
     } else if (timeEl) {
       timeEl.textContent = '';
     }
+
+    this._fitSummary();
 
     // Trailer button
     const trailerBtn = root.querySelector('.trailer-btn');
@@ -1277,6 +1397,34 @@ class RecentlyAddedMediaCard extends HTMLElement {
         }
       }
     }
+  }
+
+  // Show only as many whole summary lines as fit below the other info rows
+  _fitSummary() {
+    const info = this.shadowRoot.querySelector('.info');
+    const summary = info?.querySelector('.item-summary');
+    if (!summary || !info.clientHeight) return;
+
+    summary.style.display = '';
+    summary.style.webkitLineClamp = '';
+    const style = getComputedStyle(summary);
+    const maxLines = parseInt(style.webkitLineClamp, 10);
+    const gap = parseFloat(getComputedStyle(info).rowGap) || 0;
+    let available = info.clientHeight - parseFloat(style.marginTop);
+    for (const child of info.children) {
+      if (child !== summary) available -= child.offsetHeight + gap;
+    }
+    const lines = Math.min(maxLines, Math.floor(available / parseFloat(style.lineHeight)));
+    if (lines > 0) summary.style.webkitLineClamp = lines;
+    else summary.style.display = 'none';
+  }
+
+  _observeSize() {
+    this._resizeObserver?.disconnect();
+    const info = this.shadowRoot.querySelector('.info');
+    if (!info) return;
+    this._resizeObserver = new ResizeObserver(() => this._fitSummary());
+    this._resizeObserver.observe(info);
   }
 
   // ── YouTube utility ────────────────────────────────────────────────────────────
@@ -1976,6 +2124,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
           gap: 20px;
           flex: 1;
           min-height: 0;
+          container-type: size;
         }
 
         /* Poster */
@@ -1996,6 +2145,13 @@ class RecentlyAddedMediaCard extends HTMLElement {
           height: 100%;
           object-fit: cover;
           transition: opacity 0.5s ease;
+        }
+
+        .poster-wrap.square {
+          aspect-ratio: 1;
+          height: auto;
+          width: min(66.67cqh, 40cqw);
+          align-self: center;
         }
 
         .poster-shimmer {
@@ -2041,6 +2197,11 @@ class RecentlyAddedMediaCard extends HTMLElement {
         .item-type.tv {
           background: rgba(var(--accent-secondary-rgb), 0.15);
           color: var(--accent-secondary);
+        }
+
+        .item-type.music {
+          background: rgba(224, 182, 79, 0.15);
+          color: #e0b64f;
         }
 
         .item-title {
@@ -2125,6 +2286,17 @@ class RecentlyAddedMediaCard extends HTMLElement {
         .dot.active.tv {
           background: var(--accent-secondary);
           box-shadow: 0 0 6px rgba(var(--accent-secondary-rgb), 0.4);
+          width: 18px;
+          border-radius: 3px;
+        }
+
+        .dot.music {
+          background: rgba(224, 182, 79, 0.25);
+        }
+
+        .dot.active.music {
+          background: #e0b64f;
+          box-shadow: 0 0 6px rgba(224, 182, 79, 0.4);
           width: 18px;
           border-radius: 3px;
         }
@@ -2218,6 +2390,49 @@ class RecentlyAddedMediaCard extends HTMLElement {
           border: none;
         }
 
+        /* Fluid scaling: full size from 500x300 up, shrinks with smaller cards */
+        .card {
+          container-type: size;
+        }
+        .content {
+          --u: min(1px, 0.2cqw, 0.334cqh);
+          padding: max(10px, calc(20 * var(--u)));
+        }
+        .header { margin-bottom: calc(14 * var(--u)); }
+        .header-title { font-size: max(10px, calc(15 * var(--u))); }
+        .server-logo {
+          width: max(14px, calc(22 * var(--u)));
+          height: max(14px, calc(22 * var(--u)));
+        }
+        .counter { font-size: max(10px, calc(13 * var(--u))); }
+        .main { gap: max(10px, calc(20 * var(--u))); }
+        .poster-wrap {
+          height: min(100%, 57cqw);
+          align-self: center;
+        }
+        .info {
+          gap: calc(8 * var(--u));
+          justify-content: safe center;
+          overflow: hidden;
+        }
+        .info > * { flex-shrink: 0; }
+        .item-type {
+          font-size: max(9px, calc(13 * var(--u)));
+          padding: calc(5 * var(--u)) calc(12 * var(--u));
+        }
+        .item-title { font-size: max(15px, calc(28 * var(--u))); }
+        .item-subtitle { font-size: max(11px, calc(17 * var(--u))); }
+        .item-rating { font-size: max(11px, calc(16 * var(--u))); }
+        .time-ago { font-size: max(10px, calc(15 * var(--u))); }
+        .item-summary { font-size: max(11px, calc(16 * var(--u))); }
+        .dots { padding-top: calc(16 * var(--u)); }
+        .trailer-btn {
+          font-size: max(10px, calc(13 * var(--u)));
+          padding: calc(8 * var(--u)) calc(16 * var(--u));
+          min-width: calc(100 * var(--u));
+          min-height: calc(38 * var(--u));
+        }
+
         /* Mobile scaling — applied via :host(.mobile-scaling) with media query */
         @media (max-width: 520px) {
         :host(.mobile-scaling) .main {
@@ -2272,6 +2487,43 @@ class RecentlyAddedMediaCard extends HTMLElement {
         :host(.mobile-scaling) .time-ago {
           font-size: 12px;
         }
+        }
+
+        /* Light appearance */
+        :host(.light) {
+          --card-bg: #fafafa;
+          --card-border: rgba(0,0,0,0.1);
+          --text-primary: #1c1c1e;
+          --text-secondary: #48484a;
+          --text-dim: #5f5f64;
+        }
+        :host(.light) .bg-art,
+        :host(.light) .bg-art-next {
+          filter: blur(20px) brightness(1.1);
+        }
+        :host(.light) .bg-overlay {
+          background: linear-gradient(135deg, rgba(255,255,255,0.86) 0%, rgba(255,255,255,0.7) 50%, rgba(255,255,255,0.86) 100%);
+        }
+        /* Accent text is too pale on a light background */
+        :host(.light) .item-type,
+        :host(.light) .item-rating {
+          filter: brightness(0.6);
+        }
+        :host(.light) .poster-wrap {
+          background: #ddd;
+          box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+        }
+        :host(.light) .dot:not(.active) {
+          filter: brightness(0.7);
+        }
+        :host(.light) .trailer-btn {
+          background: rgba(0,0,0,0.05);
+          border-color: rgba(0,0,0,0.2);
+          color: #333;
+        }
+        :host(.light) .trailer-btn:hover {
+          background: rgba(0,0,0,0.12);
+          color: #000;
         }
 
         /* Error */
@@ -2347,6 +2599,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
     `;
 
     this._attachSwipeListeners();
+    this._observeSize();
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────────
