@@ -1327,6 +1327,8 @@ class RecentlyAddedMediaCard extends HTMLElement {
       timeEl.textContent = '';
     }
 
+    this._fitSummary();
+
     // Trailer button
     const trailerBtn = root.querySelector('.trailer-btn');
     if (trailerBtn) {
@@ -1378,6 +1380,34 @@ class RecentlyAddedMediaCard extends HTMLElement {
         }
       }
     }
+  }
+
+  // Show only as many whole summary lines as fit below the other info rows
+  _fitSummary() {
+    const info = this.shadowRoot.querySelector('.info');
+    const summary = info?.querySelector('.item-summary');
+    if (!summary || !info.clientHeight) return;
+
+    summary.style.display = '';
+    summary.style.webkitLineClamp = '';
+    const style = getComputedStyle(summary);
+    const maxLines = parseInt(style.webkitLineClamp, 10);
+    const gap = parseFloat(getComputedStyle(info).rowGap) || 0;
+    let available = info.clientHeight - parseFloat(style.marginTop);
+    for (const child of info.children) {
+      if (child !== summary) available -= child.offsetHeight + gap;
+    }
+    const lines = Math.min(maxLines, Math.floor(available / parseFloat(style.lineHeight)));
+    if (lines > 0) summary.style.webkitLineClamp = lines;
+    else summary.style.display = 'none';
+  }
+
+  _observeSize() {
+    this._resizeObserver?.disconnect();
+    const info = this.shadowRoot.querySelector('.info');
+    if (!info) return;
+    this._resizeObserver = new ResizeObserver(() => this._fitSummary());
+    this._resizeObserver.observe(info);
   }
 
   // ── YouTube utility ────────────────────────────────────────────────────────────
@@ -2343,6 +2373,49 @@ class RecentlyAddedMediaCard extends HTMLElement {
           border: none;
         }
 
+        /* Fluid scaling: full size from 500x300 up, shrinks with smaller cards */
+        .card {
+          container-type: size;
+        }
+        .content {
+          --u: min(1px, 0.2cqw, 0.334cqh);
+          padding: max(10px, calc(20 * var(--u)));
+        }
+        .header { margin-bottom: calc(14 * var(--u)); }
+        .header-title { font-size: max(10px, calc(15 * var(--u))); }
+        .server-logo {
+          width: max(14px, calc(22 * var(--u)));
+          height: max(14px, calc(22 * var(--u)));
+        }
+        .counter { font-size: max(10px, calc(13 * var(--u))); }
+        .main { gap: max(10px, calc(20 * var(--u))); }
+        .poster-wrap {
+          height: min(100%, 57cqw);
+          align-self: center;
+        }
+        .info {
+          gap: calc(8 * var(--u));
+          justify-content: safe center;
+          overflow: hidden;
+        }
+        .info > * { flex-shrink: 0; }
+        .item-type {
+          font-size: max(9px, calc(13 * var(--u)));
+          padding: calc(5 * var(--u)) calc(12 * var(--u));
+        }
+        .item-title { font-size: max(15px, calc(28 * var(--u))); }
+        .item-subtitle { font-size: max(11px, calc(17 * var(--u))); }
+        .item-rating { font-size: max(11px, calc(16 * var(--u))); }
+        .time-ago { font-size: max(10px, calc(15 * var(--u))); }
+        .item-summary { font-size: max(11px, calc(16 * var(--u))); }
+        .dots { padding-top: calc(16 * var(--u)); }
+        .trailer-btn {
+          font-size: max(10px, calc(13 * var(--u)));
+          padding: calc(8 * var(--u)) calc(16 * var(--u));
+          min-width: calc(100 * var(--u));
+          min-height: calc(38 * var(--u));
+        }
+
         /* Mobile scaling — applied via :host(.mobile-scaling) with media query */
         @media (max-width: 520px) {
         :host(.mobile-scaling) .main {
@@ -2472,6 +2545,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
     `;
 
     this._attachSwipeListeners();
+    this._observeSize();
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────────
