@@ -257,6 +257,14 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
             <option value="forest"   ${theme === 'forest'   ? 'selected' : ''}>Forest Green</option>
           </select>
         </div>
+        <div class="field-row">
+          <label>Appearance</label>
+          <select id="appearance">
+            <option value="auto"  ${(cfg.appearance || 'auto') === 'auto' ? 'selected' : ''}>Auto (follow Home Assistant)</option>
+            <option value="light" ${cfg.appearance === 'light' ? 'selected' : ''}>Light</option>
+            <option value="dark"  ${cfg.appearance === 'dark' ? 'selected' : ''}>Dark</option>
+          </select>
+        </div>
         <div class="toggle-row">
           <span>Fill Container Height</span>
           <input type="checkbox" id="fill_height" ${cfg.fill_height !== false ? 'checked' : ''}>
@@ -325,7 +333,7 @@ class RecentlyAddedMediaCardEditor extends HTMLElement {
       'jellyfin_url', 'jellyfin_api_key', 'jellyfin_user_id',
       'emby_url', 'emby_api_key', 'emby_user_id',
       'movies_count', 'shows_count', 'music_count', 'sort_order', 'max_age', 'cycle_interval', 'title',
-      'theme', 'card_height', 'tmdb_api_key', 'trailer_mode',
+      'theme', 'appearance', 'card_height', 'tmdb_api_key', 'trailer_mode',
     ];
 
     fields.forEach(id => {
@@ -421,6 +429,7 @@ class RecentlyAddedMediaCard extends HTMLElement {
       cycle_interval: config.cycle_interval !== undefined ? config.cycle_interval : 8,
       title: config.title !== undefined ? config.title : 'Recently Added',
       theme: config.theme || 'auto',
+      appearance: config.appearance || 'auto',
       show_shimmer: config.show_shimmer || false,
       ...config,
     };
@@ -449,12 +458,20 @@ class RecentlyAddedMediaCard extends HTMLElement {
       this.classList.remove('mobile-scaling');
     }
 
+    this._applyAppearance();
     this._render();
     this._fetchData();
   }
 
   set hass(hass) {
     this._hass = hass;
+    this._applyAppearance();
+  }
+
+  _applyAppearance() {
+    const appearance = this._config?.appearance;
+    const light = appearance === 'light' || (appearance === 'auto' && this._hass?.themes?.darkMode === false);
+    this.classList.toggle('light', light);
   }
 
   static getConfigElement() {
@@ -2470,6 +2487,43 @@ class RecentlyAddedMediaCard extends HTMLElement {
         :host(.mobile-scaling) .time-ago {
           font-size: 12px;
         }
+        }
+
+        /* Light appearance */
+        :host(.light) {
+          --card-bg: #fafafa;
+          --card-border: rgba(0,0,0,0.1);
+          --text-primary: #1c1c1e;
+          --text-secondary: #48484a;
+          --text-dim: #5f5f64;
+        }
+        :host(.light) .bg-art,
+        :host(.light) .bg-art-next {
+          filter: blur(20px) brightness(1.1);
+        }
+        :host(.light) .bg-overlay {
+          background: linear-gradient(135deg, rgba(255,255,255,0.86) 0%, rgba(255,255,255,0.7) 50%, rgba(255,255,255,0.86) 100%);
+        }
+        /* Accent text is too pale on a light background */
+        :host(.light) .item-type,
+        :host(.light) .item-rating {
+          filter: brightness(0.6);
+        }
+        :host(.light) .poster-wrap {
+          background: #ddd;
+          box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+        }
+        :host(.light) .dot:not(.active) {
+          filter: brightness(0.7);
+        }
+        :host(.light) .trailer-btn {
+          background: rgba(0,0,0,0.05);
+          border-color: rgba(0,0,0,0.2);
+          color: #333;
+        }
+        :host(.light) .trailer-btn:hover {
+          background: rgba(0,0,0,0.12);
+          color: #000;
         }
 
         /* Error */
