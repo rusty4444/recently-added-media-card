@@ -159,6 +159,8 @@ tmdb_api_key: YOUR_TMDB_READ_ACCESS_TOKEN
 | `movies_count` | number | `5` | Number of recently added movies to display |
 | `shows_count` | number | `5` | Number of recently added TV shows to display |
 | `sort_order` | string | `interleaved` | `interleaved` alternates movies and TV shows; `recent` sorts all items together by newest added |
+| `max_age` | string | — | Only show items added within this window, e.g. `5d`, `12h`. Leave blank to disable — `movies_count`/`shows_count` still cap the result |
+| `hide_when_empty` | boolean | `false` | Hide the card when no items match |
 || `cycle_interval` | number | `8` | Seconds between cycling to the next item |
 || `title` | string | `"Recently Added"` | Header text (set to empty string to hide) |
 || `theme` | string | `"auto"` | Colour theme: `auto`, `plex`, `kodi`, `jellyfin`, `emby`, `dark`, `midnight`, `sunset`, `forest` |
